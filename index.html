@@ -23,6 +23,7 @@
 <link rel="preload" href="chu/hpt-tay.woff2?v=7fd588e1" as="font" type="font/woff2" crossorigin>
 <style>body{margin:0}img{max-width:100%}[hidden]{display:none!important}
   html:not(.chinh) .tune, html:not(.chinh) .proto, html:not(.chinh) #panel { display: none !important; }   /* công cụ chỉnh: chỉ cho Nguyên */
+  html.vao-bai #home { visibility: hidden !important; }
 </style>
 <script>
   (function () {   /* mở hophatho.ink/#chinh một lần trên máy nào thì máy đó hiện nút "chỉnh"; #tat-chinh để ẩn lại */
@@ -31,6 +32,7 @@
       else if (/chinh/.test(location.hash)) localStorage.setItem('hpt-chinh', '1');
       if (localStorage.getItem('hpt-chinh') === '1') document.documentElement.classList.add('chinh');
     } catch (e) {}
+    if (/[?&]bai=/.test(location.search)) document.documentElement.classList.add('vao-bai');   /* mở thẳng một bài (hophatho.ink/?bai=...): trang chủ không chớp qua */
   })();
 </script>
 <script data-goatcounter="https://hophatho.goatcounter.com/count" async src="//gc.zgo.at/count.js"></script>   <!-- đếm lượt truy cập (GoatCounter), chỉ Nguyên xem -->
@@ -773,7 +775,11 @@ window.HPT_SITE = (function () {
   var reduce = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
   var home = document.getElementById('home'), room = document.getElementById('room'), hoWrap = document.getElementById('hoWrap'), phaWrap = document.getElementById('phaWrap');
   var D = reduce ? 30 : 700, cur = null, busy = false, hoFrame = null, phaFrame = null, byKeyboard = false;
-  function hideHome(cb) { home.classList.add('off'); home.setAttribute('aria-hidden', 'true'); setTimeout(cb, D); }
+  function hideHome(cb, now) {
+    if (now) home.style.transition = 'none';
+    home.classList.add('off'); home.setAttribute('aria-hidden', 'true');
+    setTimeout(function () { if (now) home.style.transition = ''; cb(); }, now ? 0 : D);
+  }
   function showHome(sec, focusId) {
     if (window.HPT_HOME) window.HPT_HOME.reset();
     if (sec) home.style.transition = 'opacity ' + sec + 's ease, visibility 0s linear 0s';
@@ -782,7 +788,7 @@ window.HPT_SITE = (function () {
     else if (document.activeElement && document.activeElement.blur && home.contains(document.activeElement)) document.activeElement.blur();
     setTimeout(function () { home.style.transition = ''; }, (sec || 0.7) * 1000 + 60);
   }
-  function enterRoom(name, kb) {
+  function enterRoom(name, kb, now) {
     name = name || 'tho';
     if (busy || cur) return; busy = true;
     pushed(1);
@@ -815,7 +821,7 @@ window.HPT_SITE = (function () {
           phaTimer = setTimeout(function () { HPT_LOG('phòng phá không mở được sau 30 giây'); abortPha(); }, 30000);
         } catch (e) { HPT_LOG('phòng phá không mở được (' + e.message + ')'); abortPha(); }
       }
-    });
+    }, now);
   }
   function leaveRoom() {                         /* từ phòng thơ */
     if (busy || cur !== 'tho') return; busy = true;
@@ -914,9 +920,27 @@ window.HPT_SITE = (function () {
      quay lại thì lùi một bước giống bấm "trở về": từ bài về cuộn phim, từ phòng về trang chủ. Rời bằng nút trên trang thì lịch sử lùi theo,
      nên từ trang chủ bấm quay lại vẫn ra khỏi trang như thường. Bước: 0 trang chủ, 1 trong phòng, 2 đang đọc một bài. */
   var lvl = 0, want = 0, stepping = false, navTimer = null, seq = 0;
-  try { history.replaceState({ hpt: 0 }, ''); } catch (e) {}
+  /* mỗi bài có đường dẫn riêng: hophatho.ink/?bai=<tên bài không dấu>, ví dụ ?bai=ngay-hom-nay-binh-thuong (để làm mã QR).
+     Mở bằng đường dẫn đó thì vào thẳng bài; đang đọc bài nào thì thanh địa chỉ hiện đường dẫn của bài đó; về cuộn phim, trang chủ thì đường dẫn trở lại như cũ. */
+  var deep = null;
+  try { deep = new URLSearchParams(location.search).get('bai'); } catch (e) {}
+  function hist(fn, n, url) {                    /* đổi được đường dẫn thì đổi; nơi không cho đổi (bản xem thử) thì vẫn ghi bước lịch sử */
+    try { history[fn]({ hpt: n }, '', url); } catch (e) { try { history[fn]({ hpt: n }, ''); } catch (e2) {} }
+  }
+  hist('replaceState', 0, location.pathname + location.hash);
   function histLvl() { try { return (history.state && history.state.hpt) || 0; } catch (e) { return 0; } }
-  function pushed(n) { lvl = n; want = n; stepping = false; seq++; try { history.pushState({ hpt: n }, ''); } catch (e) {} }
+  function pushed(n, slug) { lvl = n; want = n; stepping = false; seq++; hist('pushState', n, slug ? '?bai=' + slug + location.hash : location.pathname + location.hash); }
+  function deepLink() {                          /* gọi khi phòng thơ đã sẵn sàng */
+    if (!deep) return;
+    var ok = window.HPT_ROOM && window.HPT_ROOM.find && window.HPT_ROOM.find(deep) >= 0;
+    if (!ok) { document.documentElement.classList.remove('vao-bai'); return; }   /* không có bài nào tên như vậy: ở lại trang chủ */
+    enterRoom('tho', false, true);
+    document.documentElement.classList.remove('vao-bai');
+    (function wait(k) {
+      if (busy && k < 60) { setTimeout(function () { wait(k + 1); }, 50); return; }
+      window.HPT_ROOM.openBySlug(deep);
+    })(0);
+  }
   function left(n) {                             /* giao diện bắt đầu lùi về bước n */
     if (n < lvl) {
       lvl = n; if (want > n) want = n;
@@ -948,7 +972,7 @@ window.HPT_SITE = (function () {
     if (!stepBack()) { stepping = false; if (want < lvl) navTimer = setTimeout(settle, 200); }   /* đang chuyển cảnh: đợi xong rồi lùi */
   }
   window.addEventListener('popstate', function (e) { want = (e.state && e.state.hpt) || 0; settle(); });
-  return { enterRoom: enterRoom, leaveRoom: leaveRoom, primeSound: primeSound, inRoom: function () { return cur === 'tho'; }, current: function () { return cur; }, pushed: pushed, left: left };
+  return { enterRoom: enterRoom, leaveRoom: leaveRoom, primeSound: primeSound, inRoom: function () { return cur === 'tho'; }, current: function () { return cur; }, pushed: pushed, left: left, deepLink: deepLink };
 })();
 </script>
 <script>
@@ -1589,7 +1613,7 @@ var TEX = {"sông trăng tiêu điều": {"src": "anh/nen/song-trang-tieu-dieu.j
   function openPoem(i) {
     if (mode !== 'reel') return;
     mode = 'opening'; openIdx = i; hideIdx = i;
-    if (window.HPT_SITE && window.HPT_SITE.pushed) window.HPT_SITE.pushed(2);
+    if (window.HPT_SITE && window.HPT_SITE.pushed) window.HPT_SITE.pushed(2, slugOf(frames[i].poem.title));
     var p = frames[i].poem;
     fillPoem(p);
     pEnd.classList.remove('shown'); pEnd.style.visibility = '';
@@ -1676,10 +1700,18 @@ var TEX = {"sông trăng tiêu điều": {"src": "anh/nen/song-trang-tieu-dieu.j
   applyUI();
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(fitPoem);
   if (!window.HPT_SITE) canvas.focus({ preventScroll: true });
+  function slugOf(t) {                           /* "ngày hôm nay bình thường" → "ngay-hom-nay-binh-thuong" */
+    return String(t).replace(/đ/g, 'd').replace(/Đ/g, 'D').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  }
+  function findPoem(s) { s = slugOf(s); for (var k = 0; k < frames.length; k++) if (slugOf(frames[k].poem.title) === s) return k; return -1; }
   window.HPT_ROOM = { enter: function () { layout(); canvas.focus({ preventScroll: true }); }, leave: function () { layout(); },
+    find: findPoem,
+    openBySlug: function (s) { var k = findPoem(s); if (k < 0 || mode !== 'reel') return false; scrollToFrame(k); current = target; openPoem(k); return true; },
     closeForBack: function () { if (mode !== 'poem') return false; closePoem(false); return true; },   /* nút quay lại của trình duyệt khi đang đọc bài */
     reading: function () { return mode !== 'reel'; } };
   requestAnimationFrame(frame);
+  if (window.HPT_SITE && window.HPT_SITE.deepLink) window.HPT_SITE.deepLink();
   if (/debug/.test(location.hash)) {
     window.__reelDebug = {};
     window.__reel = { get: function () { return { target: target, current: current, wave: wave, center: frameAtCenter(), L: L, mode: mode, open: openIdx, fit: window.__reelDebug.fit }; },
